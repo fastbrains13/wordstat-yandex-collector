@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Wordstat Yandex Collector",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "Free browser extension for collecting keywords and negative words directly in Yandex Wordstat.",
 
   "browser_specific_settings": {
@@ -34,27 +34,5 @@
     "48": "icons/icon48.png",
     "96": "icons/icon96.png",
     "128": "icons/icon128.png"
-
-  },
-  "permissions": [
-    "storage"
-  ],
-  "host_permissions": [
-    "https://wordstat.yandex.ru/*"
-  ],
-  "content_scripts": [
-    {
-      "matches": [
-        "https://wordstat.yandex.ru/*"
-      ],
-      "js": [
-        "content.js"
-      ],
-      "css": [
-        "content.css"
-      ],
-      "run_at": "document_idle"
-    }
-  ]
   }
 }

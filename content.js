@@ -39,6 +39,9 @@
   let minusToStored = new Map();
 
   let shiftDown = false;
+  let resultObserver = null;
+  let observedResultRoot = null;
+  let resultObserverTimer = null;
 
   function normalizeBase(word) {
     return String(word || "").replace(/^[!+]+/g, "");
@@ -120,7 +123,11 @@
     const fromHref = getPhraseFromHref(el);
     if (fromHref) return fromHref;
 
-    const txt = (el.textContent || "").replace(/[+−-]/g, " ").replace(/\s+/g, " ").trim();
+    const copy = el.cloneNode ? el.cloneNode(true) : el;
+    if (copy.querySelectorAll) {
+      copy.querySelectorAll(".wc-phrase-actions, .wc-token-btn").forEach((node) => node.remove());
+    }
+    const txt = (copy.textContent || "").replace(/[+−-]/g, " ").replace(/\s+/g, " ").trim();
     return txt;
   }
 
@@ -169,12 +176,24 @@
     }
   }
 
-  function savePhrases() { chrome.storage.local.set({ [STORAGE_KEYS.PHRASES]: phrases }); }
-  function saveMinus() { chrome.storage.local.set({ [STORAGE_KEYS.MINUS]: minusWords }); }
-  function savePos() { chrome.storage.local.set({ [STORAGE_KEYS.POS]: widgetPos }); }
-  function saveCollapsed() { chrome.storage.local.set({ [STORAGE_KEYS.COLLAPSED]: isCollapsed }); }
-  function saveSettings() { chrome.storage.local.set({ [STORAGE_KEYS.SETTINGS]: settings }); }
-  function saveWidth() { chrome.storage.local.set({ [STORAGE_KEYS.WIDTH]: { width: widgetWidth, manual: hasManualWidth } }); }
+  function saveStorage(values) {
+    try {
+      chrome.storage.local.set(values, () => {
+        if (chrome.runtime.lastError) {
+          console.warn("[Wordstat Collector] Не удалось сохранить данные:", chrome.runtime.lastError.message);
+        }
+      });
+    } catch (error) {
+      console.warn("[Wordstat Collector] Ошибка storage:", error);
+    }
+  }
+
+  function savePhrases() { saveStorage({ [STORAGE_KEYS.PHRASES]: phrases }); }
+  function saveMinus() { saveStorage({ [STORAGE_KEYS.MINUS]: minusWords }); }
+  function savePos() { saveStorage({ [STORAGE_KEYS.POS]: widgetPos }); }
+  function saveCollapsed() { saveStorage({ [STORAGE_KEYS.COLLAPSED]: isCollapsed }); }
+  function saveSettings() { saveStorage({ [STORAGE_KEYS.SETTINGS]: settings }); }
+  function saveWidth() { saveStorage({ [STORAGE_KEYS.WIDTH]: { width: widgetWidth, manual: hasManualWidth } }); }
 
   function effectiveMode() {
     if (settings.shiftHotkeyEnabled && settings.mode === "phrases" && shiftDown) return "minus";
@@ -1096,12 +1115,13 @@
     const parts = splitWords(phraseNow);
     if (parts.length <= 1) return;
 
+    const frequency = getPhraseFrequency(a);
+
     a.dataset.wcProcessed = "1";
     a.dataset.wcPhrase = phraseNow;
 
     a.textContent = "";
 
-    const frequency = getPhraseFrequency(a);
     const actions = makePhraseActionsNode(phraseNow, frequency);
     a.appendChild(actions);
     a.appendChild(document.createTextNode(" "));
@@ -1117,7 +1137,7 @@
   }
 
   function scanAndInject() {
-    const root = document.querySelector(".wordstat__search-result-content-wrapper");
+    const root = ensureResultObserver();
     if (!root) return;
 
     const candidates = root.querySelectorAll("a, span");
@@ -1136,23 +1156,46 @@
   }
 
   function installObserver() {
-    const obs = new MutationObserver((mutations) => {
-      let should = false;
-      for (const m of mutations) {
-        if (m.type === "childList" && (m.addedNodes?.length || m.removedNodes?.length)) { should = true; break; }
-        if (m.type === "characterData") { should = true; break; }
-      }
-      if (should) {
-        clearTimeout(installObserver._t);
-        installObserver._t = setTimeout(() => {
-          scanAndInject();
-          updateAllTokensUI();
-          updateAllPhraseActionsUI();
-          updateWidgetLayout();
-        }, 120);
-      }
+    ensureResultObserver();
+  }
+
+  function ensureResultObserver() {
+    const root = document.querySelector(".wordstat__search-result-content-wrapper");
+
+    if (root === observedResultRoot) return root;
+
+    if (resultObserver) {
+      resultObserver.disconnect();
+      resultObserver = null;
+    }
+    observedResultRoot = root;
+
+    if (!root) return null;
+
+    resultObserver = new MutationObserver((mutations) => {
+      const changed = mutations.some((mutation) =>
+        mutation.type === "characterData" ||
+        (mutation.type === "childList" &&
+          (mutation.addedNodes?.length || mutation.removedNodes?.length))
+      );
+      if (!changed) return;
+
+      clearTimeout(resultObserverTimer);
+      resultObserverTimer = setTimeout(() => {
+        scanAndInject();
+        updateAllTokensUI();
+        updateAllPhraseActionsUI();
+        updateWidgetLayout();
+      }, 120);
     });
-    obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+
+    resultObserver.observe(root, {
+      childList: true,
+      subtree: true,
+      characterData: true
+    });
+
+    return root;
   }
 
   function boot() {
@@ -1165,6 +1208,11 @@
       STORAGE_KEYS.SETTINGS,
       STORAGE_KEYS.WIDTH
     ], (res) => {
+      if (chrome.runtime.lastError) {
+        console.warn("[Wordstat Collector] Не удалось загрузить данные:", chrome.runtime.lastError.message);
+        res = {};
+      }
+
       phrases = Array.isArray(res[STORAGE_KEYS.PHRASES]) ? res[STORAGE_KEYS.PHRASES] : [];
       minusWords = Array.isArray(res[STORAGE_KEYS.MINUS]) ? res[STORAGE_KEYS.MINUS] : [];
 
@@ -1267,7 +1315,10 @@
       }
     }, true);
 
-    setInterval(check, 1200);
+    setInterval(() => {
+      check();
+      ensureResultObserver();
+    }, 1200);
   })();
 
       renderWidgetList();
