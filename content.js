@@ -111,9 +111,12 @@
       const href = el.getAttribute("href") || "";
       if (!href) return "";
       const u = new URL(href, location.origin);
-      const w = u.searchParams.get("words") || u.searchParams.get("word") || "";
+      // Новый Wordstat использует параметр query, старый — words/word.
+      const w = u.searchParams.get("words") || u.searchParams.get("word") || u.searchParams.get("query") || "";
       if (!w) return "";
-      return decodeURIComponent(w).replace(/\+/g, " ").trim();
+      // URLSearchParams уже декодирует значение, повторный decodeURIComponent
+      // ломал бы фразы, содержащие символ "%".
+      return w.replace(/\s+/g, " ").trim();
     } catch (_) {
       return "";
     }
@@ -1140,7 +1143,14 @@
     const root = ensureResultObserver();
     if (!root) return;
 
-    const candidates = root.querySelectorAll("a, span");
+    // Новый Wordstat (React/Gravity UI): запросы — это ссылки в колонке
+    // "Запросы со словами" внутри TopQueriesReport. Обычный перебор a/span
+    // здесь небезопасен: в отчёте есть заголовки и произвольный текст,
+    // которые не являются запросами, и их нельзя разбивать на токены.
+    const isModern = root.classList.contains("TopQueriesReport");
+    const candidates = isModern
+      ? root.querySelectorAll(".StarTable-Cell_name_text a[href]")
+      : root.querySelectorAll("a, span");
     candidates.forEach((el) => {
       if (!el) return;
       if (el.closest && el.closest("#wc-widget")) return;
@@ -1160,7 +1170,10 @@
   }
 
   function ensureResultObserver() {
-    const root = document.querySelector(".wordstat__search-result-content-wrapper");
+    // Новый Wordstat рендерит результаты в TopQueriesReport, старый интерфейс
+    // использовал wordstat__search-result-content-wrapper.
+    const root = document.querySelector(".TopQueriesReport") ||
+      document.querySelector(".wordstat__search-result-content-wrapper");
 
     if (root === observedResultRoot) return root;
 
